@@ -1831,6 +1831,7 @@ def fetch_captcha_for_account(fs_sid: str, cookies: list, max_retries: int | Non
             delay = min(random.uniform(15, 30), remaining)
             logger.debug(f"[SehuatangCaptcha] Waiting {delay:.1f}s before captcha retry")
             time.sleep(delay)
+        fetched_at = time.time()
         if use_browser:
             cap = _browser_fetch_captcha(browser_session_key, cookies)
         else:
@@ -1849,6 +1850,7 @@ def fetch_captcha_for_account(fs_sid: str, cookies: list, max_retries: int | Non
             continue
         cap_type = data["type"]
         if cap_type in supported_types:
+            data["fetched_at"] = fetched_at
             data["master_b64"] = _strip_data_uri(data.get("master_image_base64", ""))
             data["thumb_b64"] = _strip_data_uri(data.get("thumb_image_base64", ""))
             logger.info(

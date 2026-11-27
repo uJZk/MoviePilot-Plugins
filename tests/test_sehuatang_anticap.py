@@ -37,7 +37,10 @@ class AntiCAPTests(unittest.TestCase):
             data = {'master_b64': 'm', 'thumb_b64': 't'}
             self.assertEqual(module._recognize({**data, 'type': 'slide'}), 133)
             self.assertEqual(module._recognize({**data, 'type': 'rotate'}), 299)
-            self.assertEqual(module._recognize({**data, 'type': 'click'}), [[1, 2, 3, 4]])
+            boxes = module._recognize({**data, 'type': 'click'})
+            self.assertEqual(boxes, [[1, 2, 3, 4], [0, 0, 0, 0]])
+            with self.assertRaises(ValueError):
+                module.answer_from_suggestion({'type': 'click', 'master_width': 300, 'master_height': 220}, {'state': 'ready', 'value': boxes})
 
     def test_stale_results_are_never_stored(self):
         for version in ('v3',):

@@ -64,9 +64,9 @@ from .captcha_server import (
 
 class SehuatangSignin(_PluginBase):
     plugin_name = "98签到自用"
-    plugin_desc = "98签到自用辅助：推送验证码链接，手动验证后继续提交签到。"
+    plugin_desc = "98 签到辅助：AntiCAP 自动识别和随机定时签到。"
     plugin_icon = "https://raw.githubusercontent.com/Vivitoto/MoviePilot-Plugins/main/icons/shtsignin.png"
-    plugin_version = "1.3.2"
+    plugin_version = "1.3.3"
     plugin_author = "Vivitoto"
     author_url = "https://github.com/Vivitoto"
     plugin_config_prefix = "sehuatang_signin_"
@@ -112,6 +112,10 @@ class SehuatangSignin(_PluginBase):
     # Independent reminder notification. It only nudges the user when not all
     # accounts have a successful local sign-in record for today; it never runs
     # the sign-in flow itself.
+    _auto_signin_enabled = False
+    _signin_window_start = "09:00"
+    _signin_window_end = "12:00"
+    _max_retries = 2
     _reminder_enabled = False
     _reminder_cron = "0 21 * * *"
     _reminder_text = "98 签到提醒：今天还有账号未确认签到，请打开 MoviePilot 执行 /sht_signin。"
@@ -168,8 +172,10 @@ class SehuatangSignin(_PluginBase):
                 self._notify = self._parse_config_bool(config.get("notify", True), default=True)
                 self._refresh_profile = self._parse_config_bool(config.get("refresh_profile", True), default=True)
                 self._onlyonce = self._parse_config_bool(config.get("onlyonce", False), default=False)
-                # Main scheduled sign-in is intentionally disabled: this plugin
-                # now runs by manual command / one-shot save action only.
+                self._auto_signin_enabled = self._parse_config_bool(config.get("auto_signin_enabled", False), default=False)
+                self._signin_window_start = str(config.get("signin_window_start") or "09:00").strip()
+                self._signin_window_end = str(config.get("signin_window_end") or "12:00").strip()
+                self._max_retries = max(0, min(10, int(config.get("max_retries", 2) if config.get("max_retries", 2) not in (None, "") else 2)))
                 self._cron = ""
                 self._timeout = max(1, int(config.get("timeout") or 30))
                 self._random_account_order = self._parse_config_bool(config.get("random_account_order", True), default=True)
@@ -288,6 +294,8 @@ class SehuatangSignin(_PluginBase):
                 )
                 self._onlyonce = False
                 self._update_config()
+            if self._enabled and self._auto_signin_enabled:
+                self._register_auto_signin_schedule()
             if self._enabled and self._auto_reply_enabled:
                 self._register_auto_reply_schedule()
             if self._auto_reply_onlyonce:
@@ -325,6 +333,10 @@ class SehuatangSignin(_PluginBase):
             "cron": "", "timeout": self._timeout,
             "account_count": self._account_count,
             "random_account_order": self._random_account_order,
+            "auto_signin_enabled": self._auto_signin_enabled,
+            "signin_window_start": self._signin_window_start,
+            "signin_window_end": self._signin_window_end,
+            "max_retries": self._max_retries,
             "reminder_enabled": self._reminder_enabled,
             "reminder_cron": self._reminder_cron,
             "reminder_text": self._reminder_text,
@@ -397,16 +409,7 @@ class SehuatangSignin(_PluginBase):
         return [{"path": "/run", "endpoint": self.api_run, "methods": ["GET"], "summary": "执行签到"}]
 
     def get_service(self) -> List[Dict[str, Any]]:
-        services = []
-        if self._enabled and self._reminder_enabled and self._reminder_cron:
-            services.append({
-                "id": "SehuatangSigninReminder",
-                "name": "98签到提醒",
-                "trigger": CronTrigger.from_crontab(self._reminder_cron),
-                "func": self._run_reminder,
-                "kwargs": {},
-            })
-        return services
+        return []
 
     def get_page(self) -> List[dict]:
         """Detail page - show account cards, money trend and history."""
@@ -743,7 +746,7 @@ class SehuatangSignin(_PluginBase):
                             'component': 'VCardItem',
                             'content': [
                                 {'component': 'div', 'props': {'class': 'text-subtitle-2 font-weight-bold mb-3'}, 'text': '🌐 共用访问配置'},
-                                {'component': 'div', 'props': {'class': 'text-caption text-medium-emphasis mb-3'}, 'text': '手动签到和自动回帖都会使用这些访问配置。'},
+                                {'component': 'div', 'props': {'class': 'text-caption text-medium-emphasis mb-3'}, 'text': '签到和自动回帖都会使用这些访问配置。'},
                                 {
                                     'component': 'VRow',
                                     'props': {'dense': True, 'class': 'gy-4'},
@@ -762,7 +765,7 @@ class SehuatangSignin(_PluginBase):
                         'content': [{
                             'component': 'VCardItem',
                             'content': [
-                                {'component': 'div', 'props': {'class': 'text-subtitle-2 font-weight-bold mb-3'}, 'text': '✍️ 手动签到'},
+                                {'component': 'div', 'props': {'class': 'text-subtitle-2 font-weight-bold mb-3'}, 'text': '⏰ 自动签到'},
                                 {
                                     'component': 'VRow',
                                     'props': {'dense': True, 'align': 'center', 'class': 'gy-4'},
@@ -770,15 +773,12 @@ class SehuatangSignin(_PluginBase):
                                         {'component': 'VCol', 'props': {'cols': 12, 'sm': 6, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'onlyonce', 'label': '保存后执行一次签到', 'hide-details': True}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'sm': 6, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'random_account_order', 'label': '随机账号顺序', 'hide-details': True}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'sm': 6, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'refresh_profile', 'label': '签到后刷新个人资料', 'hide-details': True}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12}, 'content': [{'component': 'VSwitch', 'props': {'model': 'anticap_enabled', 'label': 'AntiCAP 识别建议（需安装依赖，点选结果仅供参考）'}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_port', 'label': '验证码端口', 'type': 'number', 'placeholder': '5099'}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_timeout', 'label': '人工验证超时(秒)', 'type': 'number', 'placeholder': '300'}}]},
+                                        {'component': 'VCol', 'props': {'cols': 12}, 'content': [{'component': 'VSwitch', 'props': {'model': 'anticap_enabled', 'label': '启用 AntiCAP 自动识别（需安装依赖）'}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_fetch_timeout', 'label': '获取验证码超时(秒)', 'type': 'number', 'placeholder': '300'}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_check_retries', 'label': '验证失败重试次数', 'type': 'number', 'placeholder': '2'}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'public_base_url', 'label': '验证码公网地址（可选）', 'placeholder': 'https://captcha.example.com'}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'reminder_enabled', 'label': '启用签到提醒', 'hide-details': True}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 4, 'class': 'py-3'}, 'content': [{'component': cron_component, 'props': {'model': 'reminder_cron', 'label': '提醒 Cron'}}]},
-                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 12, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'reminder_text', 'label': '提醒通知内容', 'placeholder': '98 签到提醒：今天还有账号未确认签到。'}}]},
+                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3}, 'content': [{'component': 'VSwitch', 'props': {'model': 'auto_signin_enabled', 'label': '每日随机自动签到'}}]},
+                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3}, 'content': [{'component': 'VTextField', 'props': {'model': 'signin_window_start', 'label': '开始时间', 'placeholder': '09:00'}}]},
+                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3}, 'content': [{'component': 'VTextField', 'props': {'model': 'signin_window_end', 'label': '结束时间（可跨午夜）', 'placeholder': '12:00'}}]},
+                                        {'component': 'VCol', 'props': {'cols': 12, 'md': 3}, 'content': [{'component': 'VTextField', 'props': {'model': 'max_retries', 'label': '每账号最大重试次数', 'type': 'number'}}]},
                                     ]
                                 }
                             ]
@@ -826,6 +826,7 @@ class SehuatangSignin(_PluginBase):
             "enabled": False, "notify": True, "refresh_profile": True, "onlyonce": False, "cron": "",
             "account_count": 1,
             "random_account_order": True,
+            "auto_signin_enabled": False, "signin_window_start": "09:00", "signin_window_end": "12:00", "max_retries": 2,
             "reminder_enabled": False,
             "reminder_cron": "0 21 * * *",
             "reminder_text": "98 签到提醒：今天还有账号未确认签到，请打开 MoviePilot 执行 /sht_signin。",
@@ -878,6 +879,99 @@ class SehuatangSignin(_PluginBase):
     def _run_once(self):
         self._parse_accounts()  # Re-parse in case config changed
         self._do_signin()
+
+    def _register_auto_signin_schedule(self):
+        if not self._scheduler:
+            self._scheduler = BackgroundScheduler(timezone=settings.TZ)
+        self._scheduler.add_job(self._schedule_auto_signin, trigger=CronTrigger(hour=0, minute=0, timezone=settings.TZ),
+                                id=f"{self.plugin_config_prefix}signin_plan_refresh", replace_existing=True)
+        self._schedule_auto_signin()
+
+    def _schedule_auto_signin(self):
+        if not self._enabled or not self._auto_signin_enabled or not self._scheduler:
+            return
+        now = self._auto_reply_now()
+        def clock(value):
+            match = re.fullmatch(r"(\d{1,2}):(\d{2})", value)
+            if not match or int(match[1]) > 23 or int(match[2]) > 59:
+                raise ValueError("时间格式必须为 HH:MM")
+            return int(match[1]), int(match[2])
+        try:
+            start_clock, end_clock = clock(self._signin_window_start), clock(self._signin_window_end)
+            if start_clock == end_clock:
+                raise ValueError("开始和结束时间不能相同")
+        except ValueError as exc:
+            logger.error(f"[SehuatangSignin] 自动签到时间范围无效：{exc}")
+            return
+        # A cross-midnight window belongs to the date on which it starts.
+        cross = end_clock < start_clock
+        for offset in ([-1, 0] if cross else [0]):
+            day = now - timedelta(days=-offset)
+            start = day.replace(hour=start_clock[0], minute=start_clock[1], second=0, microsecond=0)
+            end = day.replace(hour=end_clock[0], minute=end_clock[1], second=0, microsecond=0)
+            if cross:
+                end += timedelta(days=1)
+            if now >= end:
+                continue
+            key = 'auto_signin_plan_' + start.strftime('%Y-%m-%d')
+            plan = self.get_data(key) or {}
+            if plan.get('status') == 'scheduled' and (plan.get('start'), plan.get('end')) != (self._signin_window_start, self._signin_window_end):
+                plan = {}
+            if not plan:
+                # A first start partway through a window still schedules one random run.
+                earliest = max(now, start)
+                run_at = earliest + timedelta(seconds=random.uniform(0, (end - earliest).total_seconds()))
+                plan = {'run_at': run_at.isoformat(), 'status': 'scheduled',
+                        'start': self._signin_window_start, 'end': self._signin_window_end}
+                self.save_data(key, plan)
+            if plan.get('status') != 'scheduled':
+                continue
+            try:
+                run_at = datetime.fromisoformat(plan['run_at'])
+            except (KeyError, ValueError, TypeError):
+                logger.error('[SehuatangSignin] 自动签到计划损坏，跳过')
+                continue
+            if run_at <= now:
+                # A missed run is never replayed after restart.
+                plan['status'] = 'missed'
+                self.save_data(key, plan)
+                continue
+            self._scheduler.add_job(self._run_auto_signin, trigger='date', run_date=run_at,
+                                    id=f"{self.plugin_config_prefix}{key}", args=[key], replace_existing=True)
+
+    def _run_auto_signin(self, key):
+        plan = self.get_data(key) or {}
+        if not self._enabled or not self._auto_signin_enabled or plan.get('status') != 'scheduled':
+            return
+        if not self._signin_lock.acquire(blocking=False):
+            now = self._auto_reply_now()
+            scheduled = datetime.fromisoformat(plan['run_at'])
+            window_end = scheduled.replace(hour=int(plan['end'].split(':')[0]), minute=int(plan['end'].split(':')[1]), second=0, microsecond=0)
+            start_clock = tuple(map(int, plan['start'].split(':')))
+            end_clock = tuple(map(int, plan['end'].split(':')))
+            if end_clock < start_clock and window_end <= scheduled:
+                window_end += timedelta(days=1)
+            next_run = now + timedelta(seconds=60)
+            if next_run < window_end:
+                plan['run_at'] = next_run.isoformat()
+                self.save_data(key, plan)
+                self._scheduler.add_job(self._run_auto_signin, trigger='date', run_date=next_run,
+                                        id=f"{self.plugin_config_prefix}{key}", args=[key], replace_existing=True)
+            else:
+                plan['status'] = 'missed'
+                self.save_data(key, plan)
+            return
+        # Hold the sign-in lock across the durable claim and side effects.
+        try:
+            plan['status'] = 'started'
+            self.save_data(key, plan)
+            self._parse_accounts()
+        except Exception:
+            self._signin_lock.release()
+            raise
+        self._do_signin(lock_acquired=True)
+        plan['status'] = 'finished'
+        self.save_data(key, plan)
 
     def _run_reminder(self):
         logger.info("[SehuatangSignin] 签到提醒任务触发")
@@ -3884,8 +3978,8 @@ class SehuatangSignin(_PluginBase):
         }
 
     # ── Core sign-in logic (multi-account loop) ───────────
-    def _do_signin(self):
-        acquired = self._signin_lock.acquire(blocking=False)
+    def _do_signin(self, lock_acquired=False):
+        acquired = lock_acquired or self._signin_lock.acquire(blocking=False)
         if not acquired:
             logger.warning("[SehuatangSignin] 签到流程正在执行，跳过重复触发")
             if self._notify:
@@ -3927,21 +4021,31 @@ class SehuatangSignin(_PluginBase):
         all_results = []
         for pos, (idx, account, account_id) in enumerate(indexed_accounts):
             logger.info(f"[SehuatangSignin] [{pos+1}/{len(indexed_accounts)}] 串行处理账号: {account_id}")
-            result = self._signin_single(account, account_id)
+            for attempt in range(self._max_retries + 1):
+                result = self._signin_single(account, account_id)
+                if result.get("success") or not result.get("retryable", False) or attempt >= self._max_retries:
+                    break
+                logger.info(f"[SehuatangSignin] [{account_id}] 整次签到失败，等待后重试 {attempt + 1}/{self._max_retries}")
+                time.sleep(random.uniform(10, 15))
             all_results.append({"account": account_id, **result})
         return all_results
 
     def _signin_single(self, account: dict, account_id: str) -> dict:
         steps = []
-        result = {"success": False, "message": "", "steps": steps}
+        result = {"success": False, "message": "", "steps": steps, "retryable": False}
         fs_sid = ""
         captcha_session_id = ""
         captcha_session_active = False
+        from . import anticap_helper
+        if not anticap_helper.enabled():
+            result["message"] = "AntiCAP 未启用，无法自动签到"
+            return result
         try:
             cookies = self._build_cookies(account)
             logger.info(f"[SehuatangSignin] [{account_id}] 创建 FS 会话...")
             fs_sid = fs_create_session()
             if not fs_sid:
+                result["retryable"] = True
                 result["message"] = "无法创建 FlareSolverr 会话"
                 logger.error(f"[SehuatangSignin] [{account_id}] FS 会话创建失败")
                 return result
@@ -3955,7 +4059,11 @@ class SehuatangSignin(_PluginBase):
                 result["message"] = "今日已签到"
                 return result
 
-            max_rounds = self._captcha_check_retries + 1
+            if btn_text in ("safe_gate", "N/A"):
+                result["message"] = f"签到状态无法确认：{btn_text}"
+                return result
+
+            max_rounds = 1
             for round_no in range(1, max_rounds + 1):
                 if round_no > 1:
                     steps.append(f"验证码重试：第 {round_no}/{max_rounds} 轮")
@@ -3971,27 +4079,7 @@ class SehuatangSignin(_PluginBase):
                 captcha_session_id = f"{account_id}-{uuid.uuid4().hex[:8]}"
                 init_session(captcha_session_id, account_id)
                 captcha_session_active = True
-                account_path = quote(captcha_session_id, safe="")
-                captcha_url = f"{self._public_base_url}/{account_path}" if self._public_base_url else f"http://localhost:{self._captcha_port}/{account_path}"
-                self._send_captcha_notification("打开后获取", captcha_url, account_id)
-                logger.info(f"[SehuatangSignin] [{account_id}] 已发送验证码准备通知，等待用户打开页面: {captcha_session_id}")
-
-                open_deadline = time.time() + self._captcha_timeout
-                while time.time() < open_deadline:
-                    if is_requested(captcha_session_id):
-                        logger.info(f"[SehuatangSignin] [{account_id}] 用户已打开验证码页面，开始现场获取验证码")
-                        break
-                    if is_expired(captcha_session_id, self._captcha_timeout):
-                        logger.warning(f"[SehuatangSignin] [{account_id}] 验证码准备会话已过期")
-                        break
-                    time.sleep(2)
-
-                if not is_requested(captcha_session_id):
-                    destroy_session(captcha_session_id, destroy_fs=False)
-                    captcha_session_active = False
-                    result["message"] = f"验证码页面未在 {self._captcha_timeout} 秒内打开"
-                    return result
-
+                captcha_started_at = time.time()
                 logger.info(
                     f"[SehuatangSignin] [{account_id}] 开始现场获取验证码，"
                     f"最长获取 {self._captcha_fetch_timeout} 秒"
@@ -4005,13 +4093,16 @@ class SehuatangSignin(_PluginBase):
                     )
                 if not captcha_data:
                     result["message"] = "无法获取支持的验证码（slide/rotate/click），或接口限流/超时"
+                    result["retryable"] = True
                     logger.warning(f"[SehuatangSignin] [{account_id}] 获取验证码失败")
                     return result
                 if captcha_data.get("error"):
                     result["message"] = captcha_data.get("message") or "验证码获取失败"
+                    result["retryable"] = captcha_data.get("error") == "browser_error"
                     logger.warning(f"[SehuatangSignin] [{account_id}] {result['message']}")
                     return result
 
+                captcha_started_at = captcha_data.get("fetched_at", captcha_started_at)
                 cap_type = captcha_data["type"]
                 captcha_data["site_ttl_seconds"] = self._captcha_site_ttl
                 steps.append(f"验证码类型：{cap_type}")
@@ -4022,53 +4113,32 @@ class SehuatangSignin(_PluginBase):
                     f"thumb={captcha_data.get('thumb_width')}x{captcha_data.get('thumb_height')}"
                 )
 
-                set_captcha_data(captcha_session_id, captcha_data, fs_sid)
-                captcha_started_at = time.time()
-
-                # 站点验证码实际有效期很短（日志显示约 30 秒），本地 5 分钟只会让过期答案被提交。
-                # 因此每张验证码从用户打开页面后现场获取，并按站点 TTL 等待。
-                captcha_safe_window = max(10, self._captcha_site_ttl - self._captcha_site_ttl_buffer)
-                answer_deadline = min(
-                    time.time() + self._captcha_timeout,
-                    captcha_started_at + captcha_safe_window,
-                )
-                while time.time() < answer_deadline:
-                    if is_solved(captcha_session_id):
-                        logger.info(f"[SehuatangSignin] [{account_id}] 用户已完成验证码")
-                        break
-                    if is_expired(captcha_session_id, self._captcha_timeout):
-                        logger.warning(f"[SehuatangSignin] [{account_id}] 验证码会话已过期")
-                        break
-                    time.sleep(2)
-
-                if not is_solved(captcha_session_id):
-                    destroy_session(captcha_session_id, destroy_fs=False)
-                    captcha_session_active = False
-                    msg = f"验证码超时（站点有效期约 {self._captcha_site_ttl} 秒）"
-                    steps.append(msg)
-                    logger.warning(f"[SehuatangSignin] [{account_id}] {msg}")
-                    if round_no < max_rounds:
-                        continue
-                    result["message"] = msg
+                # The site TTL starts with fetch, not when inference completes.
+                captcha_safe_window = max(1, self._captcha_site_ttl - self._captcha_site_ttl_buffer)
+                remaining = captcha_safe_window - (time.time() - captcha_started_at)
+                completed = threading.Event()
+                suggestion = {}
+                def save_suggestion(value):
+                    suggestion.update(value)
+                    completed.set()
+                if not anticap_helper.enabled():
+                    result["message"] = "AntiCAP 未启用"
                     return result
-
-                solved_at = get_solved_at(captcha_session_id) or time.time()
-                answer_age = solved_at - captcha_started_at
-                if answer_age > captcha_safe_window:
-                    destroy_session(captcha_session_id, destroy_fs=False)
-                    captcha_session_active = False
-                    msg = f"验证码提交过慢（{answer_age:.1f}s），已超过站点有效期，刷新下一轮"
-                    steps.append(msg)
-                    logger.warning(f"[SehuatangSignin] [{account_id}] {msg}")
-                    if round_no < max_rounds:
-                        continue
-                    result["message"] = f"验证码失败：提交超过站点有效期约 {self._captcha_site_ttl} 秒"
+                anticap_helper.recognize_async(captcha_data, save_suggestion)
+                if remaining <= 0 or not completed.wait(remaining):
+                    result.update(message="验证码识别超时或 AntiCAP 未启用", retryable=True)
                     return result
-
-                answer = get_answer(captcha_session_id)
-                steps.append(f"用户提交：{answer}")
+                try:
+                    answer = anticap_helper.answer_from_suggestion(captcha_data, suggestion)
+                except (ValueError, TypeError, KeyError) as exc:
+                    result.update(message=f"验证码识别失败：{exc}", retryable=True)
+                    return result
+                steps.append("AntiCAP 已生成验证码答案")
                 logger.info(f"[SehuatangSignin] [{account_id}] 等待全局验证码接口锁，提交 check: {answer}")
                 with self._captcha_fetch_lock, site_captcha_lock():
+                    if time.time() - captcha_started_at >= captcha_safe_window:
+                        result.update(message="验证码等待接口锁时过期", retryable=True)
+                        return result
                     ok, check_result = submit_check(
                         fs_sid,
                         answer,
@@ -4109,12 +4179,6 @@ class SehuatangSignin(_PluginBase):
                         if final_signed:
                             result["success"] = True
                             result["message"] = "签到成功：最终状态已签到"
-                        elif "验证超时" in str(msg) and final_btn == "N/A":
-                            result["success"] = True
-                            result["message"] = "签到成功：验证码已通过，sign_v2 返回验证超时（最终状态未取到）"
-                            logger.info(
-                                f"[SehuatangSignin] [{account_id}] check 已 OK，sign_v2 返回验证超时且最终状态 N/A，按成功兜底"
-                            )
                         else:
                             result["message"] = f"签到异常：{msg}"
                     return result
@@ -4129,6 +4193,7 @@ class SehuatangSignin(_PluginBase):
                     return result
                 if round_no >= max_rounds:
                     result["message"] = f"验证码失败：{fail_msg}"
+                    result["retryable"] = isinstance(fail_msg, str) and any(word in fail_msg for word in ("验证失败", "验证码错误", "不正确", "错误", "fail")) and not any(word in fail_msg.lower() for word in ("429", "safe", "安全", "限流", "登录"))
                     return result
 
             return result

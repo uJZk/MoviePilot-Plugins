@@ -1,4 +1,4 @@
-"""Optional, local AntiCAP suggestions; never submits a captcha."""
+"""Local AntiCAP inference and conversion to validated site answers."""
 import os
 import threading
 import time
@@ -121,7 +121,7 @@ def _recognize(data):
         result = handler.ClickText_Order(order_img_base64=thumb, target_img_base64=master,
             detectionText_model_path=_model('[AntiCAP]-Detection_Text-YOLO.pt'),
             sim_onnx_model_path=_model('[AntiCAP]-Siamese-ResNet18.onnx'))
-        return [[int(x) for x in box] for box in result if len(box) == 4 and box[2] > box[0] and box[3] > box[1]]
+        return [[int(x) for x in box] for box in result]
     raise ValueError('unsupported captcha type')
 
 
@@ -144,10 +144,59 @@ def recognize_async(data, callback, expected_generation=None):
                     callback({'state': 'ready', 'value': result})
             logger.info(f"[SehuatangCaptcha] AntiCAP 识别完成，耗时 {time.monotonic() - start:.1f}s")
         except Exception as exc:
-            logger.warning(f"[SehuatangCaptcha] AntiCAP 识别失败，请手动操作: {exc}")
+            logger.warning(f"[SehuatangCaptcha] AntiCAP 识别失败: {exc}")
             with _generation_lock:
                 if is_current(generation):
                     callback({'state': 'unavailable'})
         finally:
             _busy.release()
     threading.Thread(target=run, daemon=True, name='sehuatang-anticap').start()
+
+
+def answer_from_suggestion(data, suggestion):
+    """Validate an AntiCAP result before converting it to the site's answer format."""
+    import math
+    if not isinstance(suggestion, dict) or suggestion.get('state') != 'ready':
+        raise ValueError('AntiCAP 不可用')
+    value = suggestion.get('value')
+    kind = data.get('type')
+    def number(v):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ValueError('无效坐标')
+        return v
+    if kind == 'rotate':
+        angle = number(value)
+        if not 0 <= angle < 360:
+            raise ValueError('角度越界')
+        return str(round(angle) % 360)
+    width = number(data.get('master_width'))
+    height = number(data.get('master_height'))
+    if width <= 0 or height <= 0:
+        raise ValueError('无效图像尺寸')
+    if kind == 'slide':
+        x = number(value)
+        thumb_width = number(data.get('thumb_width'))
+        y = number(data.get('display_y'))
+        if thumb_width <= 0 or not 0 <= x <= width - thumb_width or not 0 <= y < height:
+            raise ValueError('滑块坐标越界')
+        return f'{round(x)},{round(y)}'
+    if kind == 'click':
+        if not isinstance(value, list) or not 1 <= len(value) <= 10:
+            raise ValueError('点选结果数量无效')
+        expected = data.get('expected_count')
+        if expected is not None and len(value) != int(expected):
+            raise ValueError('点选结果数量不匹配')
+        points = []
+        for box in value:
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                raise ValueError('点选框无效')
+            x1, y1, x2, y2 = map(number, box)
+            if not (0 <= x1 < x2 <= width and 0 <= y1 < y2 <= height):
+                raise ValueError('点选框越界')
+            point = (round((x1 + x2) / 2), round((y1 + y2) / 2))
+            if point in points or point[0] >= width or point[1] >= height:
+                raise ValueError('点选坐标重复或越界')
+            points.append(point)
+        logger.warning('[SehuatangCaptcha] 点选候选数量与顺序无法保证，由站点验证')
+        return ','.join(str(n) for point in points for n in point)
+    raise ValueError('不支持的验证码类型')
