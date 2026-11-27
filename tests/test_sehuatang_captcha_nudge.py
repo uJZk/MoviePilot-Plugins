@@ -5,9 +5,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CAPTCHA_SERVER = ROOT / "plugins.v2" / "sehuatangsignin" / "captcha_server.py"
-PLUGIN_INIT = ROOT / "plugins.v2" / "sehuatangsignin" / "__init__.py"
-PACKAGE_JSON = ROOT / "package.v2.json"
+CAPTCHA_SERVER = ROOT / "plugins.v3" / "sehuatangsignin" / "captcha_server.py"
+PLUGIN_INIT = ROOT / "plugins.v3" / "sehuatangsignin" / "__init__.py"
+PACKAGE_JSON = ROOT / "package.v3.json"
 
 
 def _captcha_html_source() -> str:
@@ -70,11 +70,11 @@ class SehuatangCaptchaNudgeTest(unittest.TestCase):
         import types
         from unittest.mock import patch
 
-        module_name = "plugins.v2.sehuatangsignin.captcha_server_proxy_test"
+        module_name = "plugins.v3.sehuatangsignin.captcha_server_proxy_test"
         spec = importlib.util.spec_from_file_location(module_name, CAPTCHA_SERVER)
         module = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {
-            "app.log": types.SimpleNamespace(logger=types.SimpleNamespace(
+            "app.sdk.logging": types.SimpleNamespace(logger=types.SimpleNamespace(
                 debug=lambda *a, **k: None,
                 info=lambda *a, **k: None,
                 warning=lambda *a, **k: None,
@@ -109,11 +109,11 @@ class SehuatangCaptchaNudgeTest(unittest.TestCase):
         import types
         from unittest.mock import patch
 
-        module_name = "plugins.v2.sehuatangsignin.captcha_server_plain_test"
+        module_name = "plugins.v3.sehuatangsignin.captcha_server_plain_test"
         spec = importlib.util.spec_from_file_location(module_name, CAPTCHA_SERVER)
         module = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {
-            "app.log": types.SimpleNamespace(logger=types.SimpleNamespace(
+            "app.sdk.logging": types.SimpleNamespace(logger=types.SimpleNamespace(
                 debug=lambda *a, **k: None,
                 info=lambda *a, **k: None,
                 warning=lambda *a, **k: None,
@@ -142,11 +142,11 @@ class SehuatangCaptchaNudgeTest(unittest.TestCase):
         import types
         from unittest.mock import patch
 
-        module_name = "plugins.v2.sehuatangsignin.captcha_server_playwright_proxy_test"
+        module_name = "plugins.v3.sehuatangsignin.captcha_server_playwright_proxy_test"
         spec = importlib.util.spec_from_file_location(module_name, CAPTCHA_SERVER)
         module = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {
-            "app.log": types.SimpleNamespace(logger=types.SimpleNamespace(
+            "app.sdk.logging": types.SimpleNamespace(logger=types.SimpleNamespace(
                 debug=lambda *a, **k: None,
                 info=lambda *a, **k: None,
                 warning=lambda *a, **k: None,

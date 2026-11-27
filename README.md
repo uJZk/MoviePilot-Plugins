@@ -1,6 +1,6 @@
 # MoviePilot 色花堂签到插件
 
-本仓库提供适用于 MoviePilot V2 和 V3 的色花堂签到插件。
+本仓库提供适用于 MoviePilot V3 的色花堂签到插件。
 
 ## AntiCAP 识别建议
 

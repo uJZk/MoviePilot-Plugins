@@ -30,7 +30,7 @@ class AntiCAPTests(unittest.TestCase):
                 return {'raw_angle': 61, 'inner_angle': 30.5}
             def ClickText_Order(self, **kw):
                 return [[1, 2, 3, 4], [0, 0, 0, 0]]
-        for version in ('v2', 'v3'):
+        for version in ('v3',):
             module = load(version)
             module._handler = Handler()
             module._model = lambda name: name
@@ -40,7 +40,7 @@ class AntiCAPTests(unittest.TestCase):
             self.assertEqual(module._recognize({**data, 'type': 'click'}), [[1, 2, 3, 4]])
 
     def test_stale_results_are_never_stored(self):
-        for version in ('v2', 'v3'):
+        for version in ('v3',):
             logger = types.SimpleNamespace(debug=lambda *_: None, info=lambda *_: None,
                                            warning=lambda *_: None, error=lambda *_: None)
             flask = types.SimpleNamespace(Flask=None, redirect=None, render_template_string=None, request=None)
@@ -68,7 +68,7 @@ class AntiCAPTests(unittest.TestCase):
                     self.assertNotIn('anticap_suggestion', server._load_sessions_unlocked()['id'])
 
     def test_disable_and_reenable_discards_inflight_result(self):
-        for version in ('v2', 'v3'):
+        for version in ('v3',):
             module = load(version)
             module._enabled = True
             started, release, finished = threading.Event(), threading.Event(), threading.Event()
@@ -90,7 +90,7 @@ class AntiCAPTests(unittest.TestCase):
             self.assertEqual(results, [])
 
     def test_async_fallback_and_bounded_concurrency(self):
-        for version in ('v2', 'v3'):
+        for version in ('v3',):
             module = load(version)
             module._enabled = True
             started, release, done = threading.Event(), threading.Event(), threading.Event()

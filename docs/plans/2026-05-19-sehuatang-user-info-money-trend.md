@@ -43,7 +43,6 @@ Add profile/asset parsing for each SehuatangSignin account and present it in the
 6. Bump version/package history to `1.0.0` for this larger feature.
 7. Verify.
    - `py_compile`
-   - `json.tool package.v2.json`
    - existing render/fetch/session-store tests
    - new standalone profile parsing/render test
    - `git diff --check`

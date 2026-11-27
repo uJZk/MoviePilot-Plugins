@@ -14,8 +14,8 @@ import pytz
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PLUGIN_INIT = ROOT / "plugins.v2" / "sehuatangsignin" / "__init__.py"
-PACKAGE_JSON = ROOT / "package.v2.json"
+PLUGIN_INIT = ROOT / "plugins.v3" / "sehuatangsignin" / "__init__.py"
+PACKAGE_JSON = ROOT / "package.v3.json"
 
 
 def _source() -> str:
@@ -129,12 +129,12 @@ def _load_plugin_module_with_stubs() -> types.ModuleType:
     def noop(*args, **kwargs):
         return None
 
-    app_core_config = types.ModuleType("app.core.config")
-    app_core_config.settings = types.SimpleNamespace(TZ="UTC", VERSION_FLAG="v2")
-    app_core_event = types.ModuleType("app.core.event")
+    app_core_config = types.ModuleType("app.sdk.config")
+    app_core_config.settings = types.SimpleNamespace(TZ="UTC", VERSION_FLAG="v3")
+    app_core_event = types.ModuleType("app.sdk.events")
     app_core_event.eventmanager = DummyEventManager()
     app_core_event.Event = type("Event", (), {})
-    app_log = types.ModuleType("app.log")
+    app_log = types.ModuleType("app.sdk.logging")
     app_log.logger = DummyLogger()
     app_plugins = types.ModuleType("app.plugins")
     app_plugins._PluginBase = DummyPluginBase
@@ -170,10 +170,10 @@ def _load_plugin_module_with_stubs() -> types.ModuleType:
 
     stubs = {
         "app": types.ModuleType("app"),
-        "app.core": types.ModuleType("app.core"),
-        "app.core.config": app_core_config,
-        "app.core.event": app_core_event,
-        "app.log": app_log,
+        "app.sdk": types.ModuleType("app.sdk"),
+        "app.sdk.config": app_core_config,
+        "app.sdk.events": app_core_event,
+        "app.sdk.logging": app_log,
         "app.plugins": app_plugins,
         "app.schemas": app_schemas,
         "app.schemas.types": app_schemas_types,
@@ -1055,7 +1055,7 @@ class SehuatangAutoReplyTest(unittest.TestCase):
 
     def test_auto_reply_does_not_depend_on_curl_cffi_fallback(self):
         source = _source()
-        requirements = (ROOT / "plugins.v2" / "sehuatangsignin" / "requirements.txt").read_text(encoding="utf-8")
+        requirements = (ROOT / "plugins.v3" / "sehuatangsignin" / "requirements.txt").read_text(encoding="utf-8")
         self.assertNotIn("curl_cffi", source)
         self.assertNotIn("curl_cffi", requirements)
         self.assertNotIn("HAS_CURL_CFFI", source)

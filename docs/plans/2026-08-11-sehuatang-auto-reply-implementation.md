@@ -10,7 +10,6 @@
 ## Task 1 — 配置与元数据
 
 - 已完成：bump `SehuatangSignin.plugin_version` 到 `1.1.0`。
-- 已完成：更新 `package.v2.json` 中 `SehuatangSignin` 版本和 history，保留最近 6 条。
 - 已完成：增加自动回帖配置默认值、成员变量、`_update_config()` 持久化。
 - 已完成：在 `get_form()` 新增自动回帖配置卡片。
 - 已完成：增加 `auto_reply_max_thread_age_days`，默认 7 天，填 0 关闭时间过滤。
