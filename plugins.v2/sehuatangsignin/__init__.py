@@ -53,6 +53,7 @@ from .captcha_server import (
     set_fs_url,
     set_proxy_url,
     set_session_store_path,
+    configure_anticap,
     site_captcha_lock,
     start_server,
     stop_server,
@@ -65,7 +66,7 @@ class SehuatangSignin(_PluginBase):
     plugin_name = "98签到自用"
     plugin_desc = "98签到自用辅助：推送验证码链接，手动验证后继续提交签到。"
     plugin_icon = "https://raw.githubusercontent.com/Vivitoto/MoviePilot-Plugins/main/icons/shtsignin.png"
-    plugin_version = "1.3.1"
+    plugin_version = "1.3.2"
     plugin_author = "Vivitoto"
     author_url = "https://github.com/Vivitoto"
     plugin_config_prefix = "sehuatang_signin_"
@@ -100,6 +101,7 @@ class SehuatangSignin(_PluginBase):
     _proxy_url = ""
 
     # Captcha relay
+    _anticap_enabled = False
     _captcha_port = 5099
     _captcha_timeout = 300
     _captcha_fetch_timeout = 300
@@ -247,6 +249,7 @@ class SehuatangSignin(_PluginBase):
                 # Keep the legacy config key for compatibility, but do not let it disable the request path.
                 self._use_flaresolverr = True
                 self._proxy_url = str(config.get("proxy_url") or "").strip()
+                self._anticap_enabled = bool(config.get("anticap_enabled", False))
                 self._captcha_port = max(1, int(config.get("captcha_port") or 5099))
                 self._captcha_timeout = max(60, int(config.get("captcha_timeout") or 300))
                 self._captcha_fetch_timeout = max(30, int(config.get("captcha_fetch_timeout") or 300))
@@ -260,6 +263,7 @@ class SehuatangSignin(_PluginBase):
             stop_server()
             data_path = self.get_data_path()
             set_session_store_path(str(data_path / "captcha_sessions.json"))
+            configure_anticap(self._anticap_enabled, str(data_path / "anticap_models"))
             set_base_url(self._base_url)
             set_fs_url(self._flaresolverr_url)
             set_proxy_url(self._proxy_url)
@@ -345,6 +349,7 @@ class SehuatangSignin(_PluginBase):
             "flaresolverr_url": self._flaresolverr_url,
             "use_flaresolverr": self._use_flaresolverr,
             "proxy_url": self._proxy_url,
+            "anticap_enabled": self._anticap_enabled,
             "captcha_port": self._captcha_port, "captcha_timeout": self._captcha_timeout,
             "captcha_fetch_timeout": self._captcha_fetch_timeout,
             "captcha_check_retries": self._captcha_check_retries,
@@ -765,6 +770,7 @@ class SehuatangSignin(_PluginBase):
                                         {'component': 'VCol', 'props': {'cols': 12, 'sm': 6, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'onlyonce', 'label': '保存后执行一次签到', 'hide-details': True}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'sm': 6, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'random_account_order', 'label': '随机账号顺序', 'hide-details': True}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'sm': 6, 'md': 4, 'class': 'py-3'}, 'content': [{'component': 'VSwitch', 'props': {'model': 'refresh_profile', 'label': '签到后刷新个人资料', 'hide-details': True}}]},
+                                        {'component': 'VCol', 'props': {'cols': 12}, 'content': [{'component': 'VSwitch', 'props': {'model': 'anticap_enabled', 'label': 'AntiCAP 识别建议（需安装依赖，点选结果仅供参考）'}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_port', 'label': '验证码端口', 'type': 'number', 'placeholder': '5099'}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_timeout', 'label': '人工验证超时(秒)', 'type': 'number', 'placeholder': '300'}}]},
                                         {'component': 'VCol', 'props': {'cols': 12, 'md': 3, 'class': 'py-3'}, 'content': [{'component': 'VTextField', 'props': {'model': 'captcha_fetch_timeout', 'label': '获取验证码超时(秒)', 'type': 'number', 'placeholder': '300'}}]},
@@ -862,6 +868,7 @@ class SehuatangSignin(_PluginBase):
             "base_url": "https://sehuatang.net",
             "flaresolverr_url": "http://127.0.0.1:8191/v1",
             "use_flaresolverr": True,
+            "anticap_enabled": False,
             "proxy_url": "", "captcha_port": 5099, "captcha_timeout": 300,
             "captcha_fetch_timeout": 300, "captcha_check_retries": 2,
             "public_base_url": "",

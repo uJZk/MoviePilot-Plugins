@@ -64,25 +64,6 @@ class SehuatangCaptchaNudgeTest(unittest.TestCase):
         self.assertNotIn("setAnswer(", rotate_body)
         self.assertIn("String(angle)", source)
 
-    def test_sehuatang_version_metadata_is_current_with_six_history_entries(self):
-        init_source = PLUGIN_INIT.read_text(encoding="utf-8")
-        package = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
-        sehuatang = package["SehuatangSignin"]
-
-        self.assertIn('plugin_version = "1.3.0"', init_source)
-        self.assertEqual(sehuatang["version"], "1.3.0")
-        self.assertEqual(
-            list(sehuatang["history"]),
-            [
-                "v1.3.0",
-                "v1.2.9",
-                "v1.2.8",
-                "v1.2.7",
-                "v1.2.6",
-                "v1.2.5",
-            ],
-        )
-
     def test_cloakbrowser_launch_requires_proxy_when_proxy_configured(self):
         import importlib.util
         import sys

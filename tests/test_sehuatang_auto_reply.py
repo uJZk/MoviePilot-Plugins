@@ -153,7 +153,7 @@ def _load_plugin_module_with_stubs() -> types.ModuleType:
     for name in [
         "check_sign_status", "complete_signin", "destroy_session", "fetch_captcha_for_account",
         "get_answer", "get_solved_at", "init_session", "is_expired", "is_requested", "is_solved",
-        "set_captcha_data", "set_base_url", "set_fs_url", "set_proxy_url", "set_session_store_path",
+        "set_captcha_data", "set_base_url", "set_fs_url", "set_proxy_url", "set_session_store_path", "configure_anticap",
         "start_server", "stop_server", "submit_check",
     ]:
         setattr(captcha_server, name, noop)
@@ -520,9 +520,8 @@ class SehuatangAutoReplyTest(unittest.TestCase):
         package = json.loads(PACKAGE_JSON.read_text(encoding="utf-8"))
         sehuatang = package["SehuatangSignin"]
 
-        self.assertIn('plugin_version = "1.3.1"', source)
-        self.assertEqual(sehuatang["version"], "1.3.1")
-        self.assertEqual(list(sehuatang["history"])[:1], ["v1.3.1"])
+        self.assertIn(f'plugin_version = "{sehuatang["version"]}"', source)
+        self.assertEqual(list(sehuatang["history"])[:1], [f'v{sehuatang["version"]}'])
         self.assertLessEqual(len(sehuatang["history"]), 6)
 
     def test_auto_reply_defaults_and_data_keys_exist(self):

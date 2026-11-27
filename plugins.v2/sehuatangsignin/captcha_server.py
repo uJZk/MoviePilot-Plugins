@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
+
 from datetime import datetime
 from urllib.parse import quote, unquote
 
@@ -241,6 +243,7 @@ CAPTCHA_HTML = """<!DOCTYPE html>
   .success-text { color: #2ecc71; font-weight: bold; font-size: 1.2em; }
   .captcha-wrap { overflow-x: auto; padding-bottom: 4px; }
   .captcha-area { box-sizing: content-box; position: relative; width: {{ master_w }}px; height: {{ master_h }}px; margin: 8px auto; border-radius: 8px; overflow: hidden; border: 2px solid #0f3460; background:#0b1024; touch-action:none; }
+  .anticap-box { position:absolute; border:2px solid #ffb000; color:#ffb000; font-weight:bold; box-sizing:border-box; pointer-events:none; z-index:2; }
   .captcha-bg { width: {{ master_w }}px; height: {{ master_h }}px; display: block; min-width: {{ master_w }}px; user-select: none; -webkit-user-select: none; object-fit: fill; image-rendering: auto; }
   .captcha-thumb { position: absolute; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; z-index: 3; object-fit: fill; image-rendering: auto; }
   .captcha-thumb:active { cursor: grabbing; }
@@ -317,6 +320,8 @@ CAPTCHA_HTML = """<!DOCTYPE html>
     <p class="info hint">当前类型暂不支持，请重新获取。</p>
   {% endif %}
 
+  <p class="info" id="anticap-status">AntiCAP 建议加载中…</p>
+  <button class="btn btn-subtle" type="button" id="anticap-apply" style="display:none">应用识别建议（可调整）</button>
   <div class="status-bar">
     当前操作：<span class="coord" id="action-info">尚未操作</span><br>
     提交答案：<span class="coord" id="answer-info">-</span>
@@ -346,7 +351,9 @@ CAPTCHA_HTML = """<!DOCTYPE html>
 const capType = "{{ captcha_type }}";
 const dx = {{ dx }}, dy = {{ dy }}, tw = {{ tw }}, th = {{ th }};
 const masterW = {{ master_w }}, masterH = {{ master_h }};
-const account = "{{ route_account or account }}";
+const account = {{ (route_account or account)|tojson }};
+const captchaToken = {{ captcha_token|default('')|tojson }};
+const suggestionURL = '/' + encodeURIComponent(account) + '/suggestion?token=' + encodeURIComponent(captchaToken);
 let answer = "";
 let expired = false;
 
@@ -435,6 +442,7 @@ if (capType === 'slide') {
     thumb.addEventListener('touchstart', onStart, {passive:false});
   }
   window.nudgeSlide = nudgeSlide;
+  window.applyAntiCap = function(value) { left = clamp(value, 0, masterW - tw); render(); };
 }
 
 if (capType === 'rotate') {
@@ -457,7 +465,44 @@ if (capType === 'rotate') {
     renderAngle(true);
   }
   window.nudgeRotate = nudgeRotate;
+  window.applyAntiCap = function(value) { range.value = String(value); renderAngle(true); };
 }
+
+{% if captcha_ready %}
+(function pollAntiCap() {
+  if (expired) return;
+  fetch(suggestionURL).then(r => r.json()).then(data => {
+    const status = document.getElementById('anticap-status');
+    if (data.state === 'pending') { setTimeout(pollAntiCap, 1000); return; }
+    if (data.state !== 'ready') { status.textContent = 'AntiCAP 不可用，请手动完成。'; return; }
+    if (capType === 'click') {
+      status.textContent = 'AntiCAP 候选框（顺序及完整性不保证）：' + JSON.stringify(data.value) + '。请自行判断并点选。';
+      const area = document.getElementById('captcha-area');
+      data.value.forEach((box, index) => {
+        const marker = document.createElement('div');
+        marker.className = 'anticap-box';
+        marker.style.left = box[0] + 'px'; marker.style.top = box[1] + 'px';
+        marker.style.width = (box[2] - box[0]) + 'px'; marker.style.height = (box[3] - box[1]) + 'px';
+        marker.textContent = String(index + 1);
+        area.appendChild(marker);
+      });
+      return;
+    }
+    status.textContent = 'AntiCAP 建议：' + (capType === 'slide' ? '横坐标 ' + data.value + ' px' : '顺时针 ' + data.value + '°');
+    const button = document.getElementById('anticap-apply');
+    button.style.display = '';
+    button.onclick = function() {
+      fetch(suggestionURL).then(r => r.json()).then(current => {
+        if (!expired && current.state === 'ready' && current.value === data.value && window.applyAntiCap) {
+          window.applyAntiCap(current.value);
+        } else {
+          button.style.display = 'none'; status.textContent = '验证码已更新或过期，请重新打开页面。';
+        }
+      }).catch(() => { button.style.display = 'none'; status.textContent = '无法确认验证码状态，请手动操作。'; });
+    };
+  }).catch(() => { document.getElementById('anticap-status').textContent = 'AntiCAP 不可用，请手动完成。'; });
+})();
+{% endif %}
 
 const clickPoints = [];
 function renderClickPoints() {
@@ -610,6 +655,7 @@ def create_app():
             captcha_ready=True,
             solved=False,
             captcha_type=data.get("type", "?"),
+            captcha_token=session.get("anticap_token", ""),
             dx=int(data.get("display_x") or 0),
             dy=int(data.get("display_y") or 0),
             tw=int(data.get("thumb_width") or 64),
@@ -621,6 +667,17 @@ def create_app():
             expire_seconds=max(0, int(float(session.get("site_expires_at") or (created_at + _DEFAULT_CAPTCHA_SITE_TTL_SECONDS)) - time.time())),
             debug_json=json.dumps(debug, ensure_ascii=False, indent=2),
         )
+
+    @app.route("/<path:account_id>/suggestion")
+    def captcha_suggestion(account_id):
+        from . import anticap_helper
+        with anticap_helper._generation_lock, _sessions_lock, _session_store_lock():
+            session = _load_sessions_unlocked().get(account_id) or {}
+            if (not anticap_helper.is_current(session.get("anticap_generation"))
+                    or not request.args.get("token") or request.args.get("token") != session.get("anticap_token")
+                    or session.get("solved") or time.time() >= session.get("site_expires_at", 0)):
+                return {"state": "unavailable"}
+            return session.get("anticap_suggestion") or {"state": "unavailable"}
 
     @app.route("/<path:account_id>/submit", methods=["POST"])
     def captcha_submit(account_id):
@@ -692,19 +749,42 @@ def destroy_session(account_id: str, destroy_fs: bool = True):
 
 def set_captcha_data(account_id: str, data: dict, fs_sid: str):
     """Store captcha data for display."""
+    from . import anticap_helper
+    generation = anticap_helper.generation()
     with _sessions_lock, _session_store_lock():
         _load_sessions_unlocked()
         session = _captcha_sessions.get(account_id)
         if session:
             ttl = int(data.get("site_ttl_seconds") or _DEFAULT_CAPTCHA_SITE_TTL_SECONDS)
             ttl = max(10, ttl)
+            token = uuid.uuid4().hex
+            session["anticap_token"] = token
+            session["anticap_generation"] = generation
+            session["anticap_suggestion"] = {"state": "pending" if anticap_helper.enabled() else "unavailable"}
             session["captcha_data"] = data
             session["fs_sid"] = fs_sid
             session["site_expires_at"] = time.time() + ttl
             session["solved"] = False
             _captcha_sessions[account_id] = session
             _save_sessions_unlocked()
+    if session and anticap_helper.enabled():
+        anticap_helper.recognize_async(data, lambda value: _save_anticap_suggestion(account_id, token, value, generation), expected_generation=generation)
     logger.info(f"[SehuatangCaptcha] Stored captcha data for account {account_id}: type={data.get('type')}")
+
+
+def _save_anticap_suggestion(account_id: str, token: str, value: dict, generation=None):
+    with _sessions_lock, _session_store_lock():
+        session = _load_sessions_unlocked().get(account_id)
+        if (not session or session.get("anticap_token") != token or session.get("anticap_generation") != generation or session.get("solved")
+                or time.time() >= session.get("site_expires_at", 0)):
+            return
+        session["anticap_suggestion"] = value
+        _save_sessions_unlocked()
+
+
+def configure_anticap(enabled: bool, models_path: str):
+    from . import anticap_helper
+    anticap_helper.configure(enabled, models_path)
 
 
 def is_solved(account_id: str) -> bool:
